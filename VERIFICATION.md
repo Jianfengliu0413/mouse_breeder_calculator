@@ -8,7 +8,7 @@
 ## 一句话结论
 
 `app.py` **能运行，但不是“多项目 breeding 管理工具”**：它是单项目需求计算器，无法同时表达 Project A（自繁转基因）和 Project B（外购 WT）。
-`app.py` 已把 project 作为一等对象，A/B 可分别配置、分别计算，并在 Summary 里共享手术量与 licence。**12 个 smoke test 通过。**
+`app.py` 已把 project 作为一等对象，A/B 可分别配置、分别计算，并在 Summary 里共享手术量与 licence。**14 个 smoke test 通过。**
 
 ---
 
@@ -20,7 +20,7 @@
 | 无头运行 | `streamlit run app.py --server.headless true` → `/_stcore/health` **200** |
 | UI 逻辑 | `streamlit.testing.v1.AppTest.from_file(...).run()` → 无 exception |
 | 边界情况 | 年龄区间反转、空需求表、新增 project、source 切换、0 动物 |
-| 回归测试 | `python -m pytest test_app.py -q` → **12 passed** |
+| 回归测试 | `python -m pytest test_app.py -q` → **14 passed** |
 | 数值复核 | 与独立手算对比（见第 3 节） |
 
 `test.ipynb` **不是测试**：里面只有一次在 Jupyter 里执行 `streamlit run ...` 的语法错误记录。
@@ -141,7 +141,20 @@ Streamlit 的 `data_editor` 一次只能粘贴一个单元格，所以加了独�
   Excel 序列号（46388）、`20270901`、德语月份（März/Mai/Oktober…）、带千分位的数字；
 - 预览 + 列映射下拉框，确认后 Replace / Append（按 cohort+month 去重）。
 
-### 4.2.2 配种窗口（setup window）
+### 4.2.2 品系维护（Maintenance tab）
+
+2026-12-09 新增，独立 tab，不改动原有计算：
+
+- 每条线输入：breeding pairs、replace every (months)、litter size、survival；
+- 计算每个 replacement cycle 需要的 pups / litters / surplus / cages，
+  Cre 线另算 WT partner 数；
+- 12/24 个月 replacement calendar：M0 建对、M1 产仔、M2 断奶、M6 配替换、M7 替换仔出生、M8 退休换新；
+- 风险提示：pairs < 2、Cre 剩余过多、WT 来源。
+
+默认两条线各 2 对、8 个月换一次：
+Cre ≈ 17.8 pups / 4.0 litters per cycle，7 cages；Ai162 ≈ 8.9 pups / 2.0 litters，5 cages。
+
+### 4.2.3 配种窗口（setup window）
 
 2026-12-08 新增。表格现在同时给出 DOB window、**Setup window** 和 **Set up by**：
 

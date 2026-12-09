@@ -364,10 +364,10 @@ header_banner()
 
 plans = {}
 project_ids = list(st.session_state.projects.keys())
-tabs = st.tabs([st.session_state.projects[k]["name"] for k in project_ids] + ["Summary"])
+tabs = st.tabs([st.session_state.projects[k]["name"] for k in project_ids] + ["Summary", "Maintenance"])
 
 # ------------------------------------------------------------------ project tabs
-for tab, pid in zip(tabs[:-1], project_ids):
+for tab, pid in zip(tabs[:-2], project_ids):
     cfg = st.session_state.projects[pid]
     with tab:
         head1, head2 = st.columns([2, 3])
@@ -605,7 +605,7 @@ for tab, pid in zip(tabs[:-1], project_ids):
         )
 
 # ------------------------------------------------------------------ summary
-with tabs[-1]:
+with tabs[-2]:
     st.subheader("Shared surgery load")
     cap_week = st.session_state.capacity_per_week
     st.caption(f"Capacity {cap_week} surgeries per week; a 30-day month has about 17 slots.")
@@ -707,3 +707,151 @@ with tabs[-1]:
 
 st.divider()
 st.caption(f"All calculations run locally. Nothing is uploaded.\nThis is a small tool powered by Jeff")
+
+# ------------------------------------------------------------------ maintenance
+MAINTENANCE_DEFAULTS = {
+    "Cre": dict(pairs=2, replace_months=8, litter=4.5, survival=90,
+                genotype=50, scheme="Cre/+ \u00d7 WT", wt=True),
+    "Ai162": dict(pairs=2, replace_months=8, litter=4.5, survival=90,
+                  genotype=100, scheme="Ai162+/+ \u00d7 Ai162+/+", wt=False),
+}
+
+
+def maintenance_line(cfg: dict) -> dict:
+    """Steady-state numbers for keeping one line alive."""
+    pairs = cfg["pairs"]
+    months = cfg["replace_months"]
+    genotype = cfg["genotype"] / 100.0
+    survival = cfg["survival"] / 100.0
+    sex = 0.5
+    target = 2 * pairs                      # one male + one female per pair
+    pups = target / max(genotype * sex * survival, 1e-9)
+    litters = pups / cfg["litter"]
+    surplus = max(pups - target - 2, 0)     # two spare breeders
+    cages = pairs + ceil(pups / 5) + 1      # breeding + holding + one spare
+    per_year = 12 / months
+    return {
+        "target": target,
+        "pups": pups,
+        "litters": litters,
+        "surplus": surplus,
+        "cages": cages,
+        "pups_year": pups * per_year,
+        "litters_year": litters * per_year,
+    }
+
+
+def maintenance_events(cfg: dict, months: int = 24) -> dict:
+    """Month -> list of actions, for one replacement cycle repeated."""
+    pairs = cfg["pairs"]
+    cycle = cfg["replace_months"]
+    events = {}
+
+    def add(month, text):
+        if month <= months:
+            events.setdefault(month, []).append(text)
+
+    start = 0
+    while start <= months:
+        if start == 0:
+            add(start, f"set up {pairs} pairs")
+        else:
+            add(start, f"retire old pairs · set up {pairs} new pairs")
+        add(start + 1, "litters born")
+        add(start + 2, "wean · genotype")
+        add(start + cycle - 2, "mating for replacements")
+        add(start + cycle - 1, "replacement litters born")
+        start += cycle
+    return events
+
+
+with tabs[-1]:
+    st.subheader("Maintenance: keeping the two lines alive")
+    st.caption(
+        "A production plan buys animals. Maintenance keeps the lines going: replace breeders before they age out, "
+        "keep a WT partner supply for the Cre line, and count cages. Two pairs per line is the minimum for redundancy."
+    )
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown("**Slc17a7-Cre line** · Cre/+ × WT")
+        cre_pairs = st.number_input("Cre breeding pairs", 1, 10,
+                                    MAINTENANCE_DEFAULTS["Cre"]["pairs"], key="mt_cre_pairs")
+        cre_replace = st.number_input("Replace Cre pairs every (months)", 4, 18,
+                                      MAINTENANCE_DEFAULTS["Cre"]["replace_months"], key="mt_cre_replace")
+        cre_litter = st.number_input("Cre litter size", 2.0, 10.0,
+                                     MAINTENANCE_DEFAULTS["Cre"]["litter"], 0.5, key="mt_cre_litter")
+        cre_survival = st.slider("Cre survival to weaning (%)", 50, 100,
+                                 MAINTENANCE_DEFAULTS["Cre"]["survival"], 5, key="mt_cre_survival")
+    with c2:
+        st.markdown("**Ai162 line** · hom × hom")
+        ai_pairs = st.number_input("Ai162 breeding pairs", 1, 10,
+                                   MAINTENANCE_DEFAULTS["Ai162"]["pairs"], key="mt_ai_pairs")
+        ai_replace = st.number_input("Replace Ai162 pairs every (months)", 4, 18,
+                                     MAINTENANCE_DEFAULTS["Ai162"]["replace_months"], key="mt_ai_replace")
+        ai_litter = st.number_input("Ai162 litter size", 2.0, 10.0,
+                                    MAINTENANCE_DEFAULTS["Ai162"]["litter"], 0.5, key="mt_ai_litter")
+        ai_survival = st.slider("Ai162 survival to weaning (%)", 50, 100,
+                                MAINTENANCE_DEFAULTS["Ai162"]["survival"], 5, key="mt_ai_survival")
+
+    cre_cfg = dict(MAINTENANCE_DEFAULTS["Cre"], pairs=cre_pairs, replace_months=cre_replace,
+                   litter=cre_litter, survival=cre_survival)
+    ai_cfg = dict(MAINTENANCE_DEFAULTS["Ai162"], pairs=ai_pairs, replace_months=ai_replace,
+                  litter=ai_litter, survival=ai_survival)
+
+    cre_stats = maintenance_line(cre_cfg)
+    ai_stats = maintenance_line(ai_cfg)
+
+    rows = []
+    for name, cfg, stats in (("Slc17a7-Cre", cre_cfg, cre_stats), ("Ai162", ai_cfg, ai_stats)):
+        rows.append({
+            "Line": name,
+            "Scheme": cfg["scheme"],
+            "Pairs": cfg["pairs"],
+            "Pups / cycle": round(stats["pups"], 1),
+            "Litters / cycle": round(stats["litters"], 1),
+            "Surplus / cycle": round(stats["surplus"], 1),
+            "WT partners / cycle": cfg["pairs"] if cfg["wt"] else 0,
+            "Cages": stats["cages"],
+            "Pups / year": round(stats["pups_year"], 1),
+        })
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+    st.caption(
+        f"Cycle = replacement interval. Cre line: {cre_stats['pups_year']:.1f} pups and "
+        f"{cre_stats['litters_year']:.1f} litters per year to replace {cre_pairs} pairs; "
+        f"Ai162: {ai_stats['pups_year']:.1f} pups and {ai_stats['litters_year']:.1f} litters per year. "
+        "Surplus is the difference between what the litters give and the two breeders plus two spares."
+    )
+
+    if cre_pairs < 2 or ai_pairs < 2:
+        st.warning(
+            "With fewer than two pairs, one failed litter ends the line. Keep two pairs per line, "
+            "or a pair plus a cryopreserved backup."
+        )
+    if cre_stats["surplus"] > 2 * cre_stats["target"]:
+        st.info(
+            "The Cre line produces well above replacement needs: one pair breeding once per cycle covers it. "
+            "Keep the second pair as backup, or use the surplus for training where the licence covers it."
+        )
+
+    st.subheader("Replacement calendar")
+    cre_events = maintenance_events(cre_cfg)
+    ai_events = maintenance_events(ai_cfg)
+    months = sorted(set(cre_events) | set(ai_events))
+    calendar = pd.DataFrame({
+        "Month": [f"M{m}" for m in months],
+        "Slc17a7-Cre": [" · ".join(cre_events.get(m, [])) for m in months],
+        "Ai162": [" · ".join(ai_events.get(m, [])) for m in months],
+    })
+    calendar = calendar[(calendar["Slc17a7-Cre"] != "") | (calendar["Ai162"] != "")]
+    st.dataframe(calendar, hide_index=True, width="stretch")
+    st.caption(
+        "M0 = today. Replacement litters are timed so the new pairs are weaned in the month the old pairs retire. "
+        "Keep 2M + 2F of the target genotype per line as replacement candidates."
+    )
+
+    st.info(
+        "WT partners for the Cre line: one C57BL/6J per Cre pair, every replacement cycle. "
+        "Buy them with the replacement order, or keep a small WT breeding pair so the supply is internal."
+    )

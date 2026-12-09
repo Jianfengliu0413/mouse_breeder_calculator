@@ -49,7 +49,8 @@ def test_september_capacity_is_flagged():
 
 def test_licence_usage():
     at = run_app()
-    lic = at.dataframe[-2].value
+    lic = next(df.value for df in at.dataframe
+               if {"Used", "Limit"} <= set(df.value.columns))
     assert lic.iloc[0]["Used"] == 24 and lic.iloc[0]["Limit"] == 60
     assert lic.iloc[1]["Used"] == 36 and lic.iloc[1]["Limit"] == 80
 
@@ -58,7 +59,9 @@ def test_add_project():
     at = run_app()
     [b for b in at.button if b.label == "Add project"][0].click().run()
     assert not at.exception
-    assert len(at.tabs) == 4  # A, B, C, Summary
+    labels = [t.label for t in at.tabs]
+    assert labels[:3] == ["Project A", "Project B", "Project C"]
+    assert labels[-2:] == ["Summary", "Maintenance"]
     assert any("Add at least one cohort" in i.value for i in at.info)
 
 
@@ -141,3 +144,29 @@ def test_demand_import_reports_bad_rows():
     demand, errors = di.parse_demand(df, di.detect_columns(df))
     assert demand.empty
     assert errors and "cannot read the surgery month" in errors[0]
+
+
+def test_maintenance_line_numbers():
+    from app import maintenance_line
+
+    cre = maintenance_line(dict(pairs=2, replace_months=8, litter=4.5, survival=90,
+                                genotype=50, scheme="Cre/+ x WT", wt=True))
+    assert cre["target"] == 4
+    assert 17.5 < cre["pups"] < 18.0
+    assert 3.9 < cre["litters"] < 4.0
+    assert cre["cages"] == 7
+
+    ai = maintenance_line(dict(pairs=2, replace_months=8, litter=4.5, survival=90,
+                               genotype=100, scheme="hom x hom", wt=False))
+    assert 8.8 < ai["pups"] < 9.0
+    assert ai["cages"] == 5
+
+
+def test_maintenance_calendar_stops_at_horizon():
+    from app import maintenance_events
+
+    cfg = dict(pairs=2, replace_months=8, litter=4.5, survival=90, genotype=50, scheme="x", wt=True)
+    events = maintenance_events(cfg, months=24)
+    assert 0 in events and max(events) <= 24
+    assert "set up 2 pairs" in events[0]
+    assert any("retire" in e for e in events[8])
